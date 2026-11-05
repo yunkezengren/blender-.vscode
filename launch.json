@@ -6,9 +6,10 @@
             "name": "lite debug - rebuild",
             "type": "cppvsdbg",
             "request": "launch",
-            "program": "E:/blender-git/blender_ninja_lite_debug/bin/blender.exe",
+            "program": "D:/Repository/blender-git/blender_ninja_lite_debug/bin/blender.exe",
             "args": [
-                "C:/Users/86166/Desktop/blender临时文件/几何节点-重复区改进.blend",
+                "C:/Users/meshy/Desktop/Blender临时文件/节点-重复区.blend",
+                // "C:/Users/86166/Desktop/blender临时文件/几何节点-重复区改进.blend",
                 // "C:/Users/86166/Desktop/blender临时文件/几何节点-预览改进.blend",
                 // "C:/Users/86166/Desktop/blender临时文件/节点-双击重命名接口.blend",
                 // "C:/Users/86166/Desktop/blender临时文件/节点-测试导航栏.blend",
@@ -32,7 +33,7 @@
             },
             // "visualizerFile": "${workspaceFolder}/tools/utils_ide/natvis/Blender.natvis",
             "visualizerFile": "${workspaceFolder}/tools/utils_ide/natvis/Blender-我的.natvis",
-            // "visualizerFile": "E:/blender-git/blender/tools/utils_ide/natvis/Blender.natvis",
+            // "visualizerFile": "D:/Repository/blender-git/blender/tools/utils_ide/natvis/Blender.natvis",
             "preLaunchTask": "blender_ninja_lite_debug"
         },
         // "name": "lite debug - 不编译",
@@ -40,7 +41,7 @@
             "name": "lite debug - 不编译",
             "type": "cppvsdbg",
             "request": "launch",
-            "program": "E:/blender-git/blender_ninja_lite_debug/bin/blender.exe",
+            "program": "D:/Repository/blender-git/blender_ninja_lite_debug/bin/blender.exe",
             "args": [
                 "C:/Users/86166/Desktop/blender临时文件/几何节点-改进插入连线.blend",
             ],
@@ -54,7 +55,7 @@
             },
             // "visualizerFile": "${workspaceFolder}/tools/utils_ide/natvis/Blender.natvis",
             "visualizerFile": "${workspaceFolder}/tools/utils_ide/natvis/Blender-我的.natvis",
-            // "visualizerFile": "E:/blender-git/blender/tools/utils_ide/natvis/Blender.natvis",
+            // "visualizerFile": "D:/Repository/blender-git/blender/tools/utils_ide/natvis/Blender.natvis",
             // "preLaunchTask": "blender_ninja_lite_debug"
         },
         // // "name": "blender debug developer - rebuild",
