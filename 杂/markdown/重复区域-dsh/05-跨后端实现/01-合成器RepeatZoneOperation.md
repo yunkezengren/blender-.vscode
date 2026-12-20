@@ -312,7 +312,7 @@ void RepeatZoneOperation::execute()
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"\"Segoe UI\",\"Microsoft YaHei\",sans-serif","fontSize":"15px","lineColor":"#94A3B8","edgeLabelBackground":"#FFFFFF","clusterBkg":"#F8FAFC","clusterBorder":"#CBD5E1"},"flowchart":{"htmlLabels":false,"curve":"basis","nodeSpacing":52,"rankSpacing":64,"padding":14,"diagramPadding":16,"useMaxWidth":true},"sequence":{"useMaxWidth":true,"wrap":true,"mirrorActors":false,"messageMargin":36}}}%%
 flowchart TB
   START["execute() 入口"]:::compute
-  ITER["读 Iterations get_single_value_default&lt;int&gt;"]:::data
+  ITER["读 Iterations get_single_value_default⟨int⟩"]:::data
   CHECK{"iterations_count <= 0 ?"}:::compute
   PASS["0 轮直通分支 遍历输出 socket share_data(输入 -> 输出)"]:::result
   LOOP["for i in [0, iterations_count)"]:::compute

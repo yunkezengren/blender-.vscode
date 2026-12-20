@@ -83,6 +83,14 @@
 | [03-启动术语与构建形态详解](08-窗口系统与核心类型/03-启动术语与构建形态详解.md) | CRT/`__scrt`/SEH 详解（含本机 MSVC 源码）、`main_python_enter` 触发链、`WITH_HEADLESS` vs `-b`、GHOST 由来、PyCapsule 退出检测 |
 | [04-.inl与调用约定与命名约束](08-窗口系统与核心类型/04-inl与调用约定与命名约束.md) | `.inl` 的组织方式、`__cdecl` 调用约定、`tp_dealloc` 契约、哪些名字可以改 |
 | [05-内存模型与Global与类型注册](08-窗口系统与核心类型/05-内存模型与Global与类型注册.md) | `malloc`/`new`/`MEM_new` 三层体系、`Global`/`G_MAIN`、`CPPType` 注册体系、同名类型辨析 |
+| [06-GPU后端与线程上下文](08-窗口系统与核心类型/06-GPU后端与线程上下文.md) | `thread_local` vs `static`、`active_ctx`/`g_backend` 生命周期、`GPUBackend` 四个子类、Metal autoreleasepool、GPU printf 机制 |
+
+### 09-节点系统装配（700 个节点怎么装进去）
+
+| 文档 | 内容 |
+| --- | --- |
+| [01-节点类型注册表与容器选择](09-节点系统装配/01-节点类型注册表与容器选择.md) | `node_system_init` → `register_nodes` 全链、代码生成机制（`NOD_REGISTER_NODE` + `discover_nodes.py`）、`CustomIDVectorSet` 为什么替代 `Map`、区域类型为什么用 `Vector`、函数内 `static` |
+| [02-为什么自研容器](09-节点系统装配/02-为什么自研容器.md) | **实测数据**（整数键 2.5-15×，字符串键有反例）、六个原因、`UString` interned string 设计、反例分析、业界同类做法 |
 
 ### 附录
 
@@ -98,6 +106,7 @@
 - 想对比三种后端：读 03 章（几何节点）、05-01（合成器）、05-02（GPU）。
 - 想在调试器里断点定位：读 07-01，先搞清构建期/执行期与线程分工，再打条件断点。
 - 想看懂 Blender 编辑器/窗口相关代码：读 08-01，先搞清 `bContext` 与各类的拥有关系。
+- 想搞清节点类型从哪来、注册表为什么选某种容器：读 09-01。
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"\"Segoe UI\",\"Microsoft YaHei\",sans-serif","fontSize":"15px","lineColor":"#94A3B8","edgeLabelBackground":"#FFFFFF","clusterBkg":"#F8FAFC","clusterBorder":"#CBD5E1"},"flowchart":{"htmlLabels":false,"curve":"basis","nodeSpacing":52,"rankSpacing":64,"padding":14,"diagramPadding":16,"useMaxWidth":true},"sequence":{"useMaxWidth":true,"wrap":true,"mirrorActors":false,"messageMargin":36}}}%%

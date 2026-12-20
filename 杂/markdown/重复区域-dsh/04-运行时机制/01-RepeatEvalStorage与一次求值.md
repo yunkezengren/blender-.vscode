@@ -35,8 +35,8 @@ flowchart TB
   T1["LinearAllocator allocator"]:::data
   T2["VectorSet lf_body_nodes"]:::data
   T3["lf::Graph graph"]:::data
-  T4["std::optional&lt;lf::GraphExecutor&gt; graph_executor"]:::compute
-  T5["Array&lt;SocketValueVariant&gt; index_values"]:::data
+  T4["std::optional⟨lf::GraphExecutor⟩ graph_executor"]:::compute
+  T5["Array⟨SocketValueVariant⟩ index_values"]:::data
   T6["graph_executor_storage"]:::data
   T7["input_index_map / output_index_map"]:::data
   T0 -->|"拥有"| T1
@@ -296,7 +296,7 @@ flowchart TB
   P4{"graph_executor 已存在?"}:::abstraction
   P5["initialize_execution_graph 按 N 展开内层图"]:::compute
   P6["构造 RemappedParams 与内层 Context"]:::compute
-  P7["graph_executor-&gt;execute 执行 N 轮循环体"]:::compute
+  P7["graph_executor→execute 执行 N 轮循环体"]:::compute
   P0 --> P1
   P1 --> P2
   P2 --> P3
@@ -366,7 +366,7 @@ flowchart LR
   S1["execute_impl 首次进入"]:::compute
   S2["展开 2 个 body 节点"]:::compute
   S3["index_values = {0, 1} 并行填充"]:::data
-  S4["body0.main -&gt; body1.main"]:::data
+  S4["body0.main → body1.main"]:::data
   S5["executor.execute"]:::compute
   S6["destruct_storage"]:::result
   S0 --> S1
