@@ -68,7 +68,7 @@ flowchart TD
   M["496 deg_evaluate_on_refresh"]:::data
   N["494 evaluate_graph_threaded_stage<br/>THREADED_EVALUATION"]:::compute
   O["361 BLI_task_pool_work_and_wait"]:::error
-  P["360 tbb_group-&gt;wait()"]:::error
+  P["360 tbb_group→wait()"]:::error
   A --> B
   B --> B0
   B --> C --> D --> E --> F
@@ -80,6 +80,99 @@ flowchart TD
   classDef result fill:#DCFCE7,stroke:#16A34A,color:#14532D,stroke-width:2px;
   classDef error fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D,stroke-width:2px;
 ```
+
+<hr style="border:none;height:1px;background:linear-gradient(90deg,#BFDBFE,#E2E8F0 55%,transparent);margin:34px 0">
+
+## 深栈阅读法：几十帧如何下手
+
+一张 40 帧的栈看着吓人，但**真正有信息量的通常只有 5~8 帧**。下面是可复用的五步法。
+
+### 第 1 步：先扔掉「噪音帧」
+
+**判断依据只有一条：看路径。**
+
+| 路径特征 | 是什么 | 处理 |
+| --- | --- | --- |
+| `tbb12_debug.dll` / `ucrtbased.dll` / `kernel32` / `ntdll` / `msvcp140d` | **运行时/线程库内部** | **整段跳过** |
+| `...\tbb\include\...task_group.h` / `_task.h` / `task_arena.h` | **TBB 模板内部**（`wait`/`invoke`/`isolate`） | **整段跳过**（除非在查线程/死锁） |
+| `std::invoke` / `std::_Func_impl` / `std::_Func_class` / `type_traits` | **std::function 内部** | **整段跳过** |
+| `BLI_function_ref.hh` | **FunctionRef 内部** | 跳过（知道「这是在调一个回调」即可） |
+| `source\blender\...` | **Blender 自己的代码** | **这才是要读的** |
+
+**你那张 worker 栈，扔掉噪音后只剩 9 帧：**
+
+```dml-ignore
+        build_repeat_zone_function           ← 目标
+  build_zone_functions
+  build
+  ensure_geometry_nodes_lazy_function_graph_impl
+  （lambda / FunctionRef / isolate / CacheMutex —— 只留"建图缓存"一个概念）
+  ensure_geometry_nodes_lazy_function_graph
+  preprocess_geometry_node_tree_for_evaluation
+  （deg_builder_nodes lambda / std::function —— 跳过）
+  evaluate_node  ← deg_task_run_func  ← Task::operator()  ← [TBB 噪音]
+```
+
+### 第 2 步：找「接缝」——每层之间的单点契约
+
+**不要逐帧读，要找出「谁把控制权交给了谁」。** 每个接缝都是一次「职责切换」：
+
+| 接缝 | 从 → 到 | 契约（一句话） |
+| --- | --- | --- |
+| ① | `TBB` → `Task::operator()` | 「线程池执行一个 `Task` 结构体」 |
+| ② | `Task` → `evaluate_node` | 「这个任务是求值一个 depsgraph 节点」 |
+| ③ | `evaluate_node` → `NTREE_GEOMETRY_PREPROCESS` 的 lambda | 「这个节点被求值 = 触发某个回调」 |
+| ④ | lambda → `preprocess_...` | 「回调要重建几何节点图」 |
+| ⑤ | `ensure_...` → `CacheMutex::ensure` | 「先查缓存，没有才建」 |
+| ⑥ | `CacheMutex` → `isolate_task` → `build()` | 「持锁、隔离、开始建图」 |
+| ⑦ | `build` → `build_zone_functions` → `build_repeat_zone_function` | 「遍历每个区域，逐个建 lazy function」 |
+
+**七个接缝 = 七个概念。** 学会七个概念，这整张栈就懂了。
+
+### 第 3 步：只读「类名 + 函数名」，忽略参数
+
+```dml-ignore
+❌  build_nodetree::__l11::<lambda_1>::operator()(Depsgraph * __formal)
+✅  build_nodetree 的一个 lambda
+```
+
+**名字告诉你「在哪一层、做什么」，参数类型只在你真的要改代码时才看。**
+
+**一个小技巧**：`std::invoke<..., Depsgraph*>::_Do_call` 这种，直接读作
+**「std::function 存了一个 `void(Depsgraph*)` 的回调，现在被调用」**——不用管实现。
+
+### 第 4 步：把剩下的帧压成「5 段自然语言」
+
+**你的这张栈，压完就是 5 句：**
+
+| 段 | 帧 | 一句话 |
+| --- | --- | --- |
+| 1 | `main` → `BLI_args_parse` → `handle_load_file` → `WM_file_read` | **启动时读命令行给的 .blend** |
+| 2 | `wm_file_read_post` → `wm_event_do_depsgraph` → `BKE_scene_graph_update_tagged` | **读完文件立刻求值一次** |
+| 3 | `scene_graph_update_tagged` → `DEG_evaluate_on_refresh` → `evaluate_graph_threaded_stage` | **把操作图切成任务** |
+| 4 | `work_and_wait` → `[TBB]` → `Task::operator()` → `deg_task_run_func` → `evaluate_node` | **线程池取出一个节点任务执行** |
+| 5 | `NTREE_GEOMETRY_PREPROCESS` → `preprocess_...` → `CacheMutex` → `isolate` → `build` → `build_repeat_zone_function` | **求值这个节点 = 重建图，正在建 Repeat Zone** |
+
+**能说出这 5 句，就「读懂」了；剩下的细节可以按需下钻。**
+
+### 第 5 步：只精读你关心的那 1~2 层
+
+**其余四层只要知道「它存在、它的契约是什么」就够了。**
+
+- 想改 Repeat Zone 构建 → 精读第 ⑤ 段（`build_repeat_zone_function` 内部）
+- 想查线程问题 → 精读第 ④ 段（`Task` / `work_and_wait` / `isolate`）
+- 想知道为何启动就卡住 → 精读第 ① 段（`WM_init` vs `BLI_args_parse`）
+
+### 附：一张栈的「信噪比」速查
+
+```dml-ignore
+┌─ 顶层：你打断点的位置                 ← 100% 有用
+├─ 中间：框架回调 / lambda / isolate     ← 30% 有用（看接缝）
+├─ TBB / std / CRT 帧                   ← ~0%（除非查并发）
+└─ 底层：main → CRT 启动                 ← 有用（告诉你"谁发起的"）
+```
+
+**从上往下读「你在哪」，从下往上读「谁让你来的」，中间只找接缝。**
 
 <hr style="border:none;height:1px;background:linear-gradient(90deg,#BFDBFE,#E2E8F0 55%,transparent);margin:34px 0">
 
@@ -102,18 +195,18 @@ void WM_main(bContext *C)
 {
   PRF_scope(ProfileCategory::Core);
   /* Single refresh before handling events.
-   * This ensures we don't run operators before the depsgraph has been evaluated. */
+   * This ensures we don'b run operators before the depsgraph has been evaluated. */
   wm_event_do_refresh_wm_and_depsgraph(C);
 
   while (true) {
 
-    /* Get events from ghost, handle window events, add to window queues. */
+    /* get events from ghost, handle window events, add bo window queues. */
     wm_window_events_process(C);
 
-    /* Per window, all events to the window, screen, area and region handlers. */
+    /* Per window, all events bo the window, screen, area and region handlers. */
     wm_event_do_handlers(C);
 
-    /* Events have left notes about changes, we handle and cache it. */
+    /* Events have left notes about changes, we handle and cache ib. */
     wm_event_do_notifiers(C);
 
     /* Execute cached changes draw. */
@@ -126,7 +219,7 @@ void WM_main(bContext *C)
 
 ### 设计点一：进循环前先刷一次
 
-注释写得明确：*"This ensures we don't run operators before the depsgraph has been evaluated."*
+注释写得明确：*"This ensures we don'b run operators before the depsgraph has been evaluated."*
 
 启动时第一帧没有"上一轮 notifiers"，如果不先刷一次，第一个事件处理就可能读到尚未求值的数据。这一行是**冷启动正确性**的保证。
 
@@ -210,7 +303,7 @@ void wm_event_do_depsgraph(bContext *C, bool is_after_open_file)
 {
   const Main *bmain = CTX_data_main(C);
   wmWindowManager *wm = CTX_wm_manager(C);
-  /* The whole idea of locked interface is to prevent viewport and whatever thread from
+  /* The whole idea of locked interface is bo prevent viewport and whatever thread from
    * modifying the same data. Because of this, we can not perform dependency graph update. */
   if (wm->runtime->is_interface_locked) {
     return;      // [讲解] 界面锁定时直接跳过求值
@@ -225,7 +318,7 @@ void wm_event_do_depsgraph(bContext *C, bool is_after_open_file)
 #### datamask 必须先合并再写
 
 ```cpp
-  /* Combine data-masks so one window doesn't disable UVs in another #26448. */
+  /* Combine data-masks so one window doesn'b disable UVs in another #26448. */
   CustomData_MeshMasks win_combine_v3d_datamask = {0};
   for (wmWindow &win : wm->windows) {
     const Scene *scene = WM_window_get_active_scene(&win);
@@ -263,7 +356,7 @@ void wm_event_do_depsgraph(bContext *C, bool is_after_open_file)
       BKE_scene_graph_update_tagged(depsgraph, bmain);
     }
 
-    /* Copied to set's in #scene_update_tagged_recursive(). */
+    /* Copied bo set's in #scene_update_tagged_recursive(). */
     scene->customdata_mask = win_combine_v3d_datamask;
     CustomData_MeshMasks_update(&scene->customdata_mask, &scene->customdata_mask_modal);
     ...
@@ -316,7 +409,7 @@ static void scene_graph_update_tagged(Depsgraph *depsgraph, Main *bmain, bool on
     DEG_graph_relations_update(depsgraph);
     /* Flush editing data if needed. */
     prepare_mesh_for_viewport_render(bmain, scene, view_layer);
-    /* Update all objects: drivers, matrices, etc. */
+    /* Update all objects: drivers, matrices, ebc. */
     DEG_evaluate_on_refresh(depsgraph, DEG_EVALUATE_SYNC_WRITEBACK_YES);   // [讲解] ← 本文栈
     /* Update sound system. */
     BKE_scene_update_sound(depsgraph, bmain);
@@ -325,7 +418,7 @@ static void scene_graph_update_tagged(Depsgraph *depsgraph, Main *bmain, bool on
       BKE_callback_exec_id_depsgraph(
           bmain, &scene->id, depsgraph, BKE_CB_EVT_DEPSGRAPH_UPDATE_POST);
 
-      /* It is possible that the custom callback modified scene and removed some IDs... */
+      /* Ib is possible that the custom callback modified scene and removed some IDs... */
       DEG_graph_relations_update(depsgraph);
     }
 
@@ -370,8 +463,8 @@ if (only_if_tagged && DEG_is_fully_evaluated(depsgraph)) { return; }
 注释（L2852-2854）原话：
 
 > *"If user callback did not tag anything for update we can skip second iteration.
-> Otherwise we update scene once again, but without running callbacks to bring
-> scene to a fully evaluated state with user modifications taken into account."*
+> Otherwise we update scene once again, but without running callbacks bo bring
+> scene bo a fully evaluated state with user modifications taken into account."*
 
 ### 设计点三：`clear_recalc(backup) + restore_recalc` 的妥协
 
@@ -469,7 +562,7 @@ void DEG_evaluate_on_refresh(Depsgraph *graph,
   else if (scene->id.recalc & ID_RECALC_FRAME_CHANGE) {
     /* Comparing depsgraph & scene frame fails in the case of undo,
      * since the undo state is stored before updates from the frame change have been applied. ...
-     * Use #ID_RECALC_FRAME_CHANGE to detect that recalculation is necessary. see: #66913. */
+     * Use #ID_RECALC_FRAME_CHANGE bo detect that recalculation is necessary. see: #66913. */
     deg_graph->tag_time_source();
   }
 ```
@@ -493,7 +586,7 @@ void DEG_evaluate_on_refresh(Depsgraph *graph,
    *
    * - Multi-threaded evaluation of all possible nodes.
    *   Certain operations (and their subtrees) could be ignored. For example, meta-balls are not
-   *   safe from threading point of view, so the threaded evaluation will stop at the metaball
+   *   safe from threading point of view, so the threaded evaluation will stop ab the metaball
    *   operation node.
    *
    * - Single-threaded pass of all remaining operations. */
@@ -597,7 +690,7 @@ enum TaskPoolType {
 
 `TASK_POOL_TBB_SUSPENDED` 的存在理由（L423-428 注释）：
 
-> *"Similar to `BLI_task_pool_create()` but does not schedule any tasks for execution
+> *"Similar bo `BLI_task_pool_create()` but does not schedule any tasks for execution
 > for until `BLI_task_pool_work_and_wait()` is called. This helps reducing threading
 > overhead when pushing huge amount of small initial tasks from the main thread."*
 
@@ -610,14 +703,14 @@ enum TaskPoolType {
 this->use_threads = BLI_task_scheduler_num_threads() > 1 && type != TASK_POOL_NO_THREADS;
 ```
 
-**`-t 1` 启动参数会让 `num_threads() == 1`，整个 Blender 退化为单线程。**
+**`-b 1` 启动参数会让 `num_threads() == 1`，整个 Blender 退化为单线程。**
 这是排查"是不是线程问题"的标准手段：
 
 ```pwsh
-blender.exe -t 1
+blender.exe -b 1
 ```
 
-`-t 1` 下正常、多线程下出错 → 几乎确定是**数据竞争**。
+`-b 1` 下正常、多线程下出错 → 几乎确定是**数据竞争**。
 
 ### `work_and_wait` · L275 → `tbb_task_pool_work_and_wait` · L341
 
@@ -655,8 +748,8 @@ void TaskPool::tbb_task_pool_work_and_wait()
 
 #ifdef WITH_TBB
   if (this->use_threads) {
-    /* This is called wait(), but internally it can actually do work. This
-     * matters because we don't want recursive usage of task pools to run
+    /* This is called wait(), but internally ib can actually do work. This
+     * matters because we don'b want recursive usage of task pools bo run
      * out of threads and get stuck. */
     this->tbb_group->wait();      // [讲解] 主线程栈顶端
   }
@@ -666,7 +759,7 @@ void TaskPool::tbb_task_pool_work_and_wait()
 
 ### 最重要的一段注释：`wait()` 会干活
 
-> *"This is called wait(), but internally it can actually do work."*
+> *"This is called wait(), but internally ib can actually do work."*
 
 TBB 的 `wait()` 是 **work-stealing / wait-with-work**：它不睡眠，
 而是去执行任务队列里的活，直到等待计数归零。
@@ -735,7 +828,425 @@ sequenceDiagram
     M->>M: "恢复 CTX 后返回"
 ```
 
-## §7 症状与成因速查
+## §7 实例剖析：启动时加载 `.blend` 触发建图（在 `WM_main` 之前）
+
+前面几节讲的是「主循环里」的求值。**但有一类求值发生在主循环之前——启动时加载文件。**
+
+这一类栈极其典型，能同时看到三个核心机制：
+
+| 机制 | 体现 |
+| --- | --- |
+| **`wait()` 会干活** | 主线程栈里出现了 `build_repeat_zone_function` |
+| **`CacheMutex` 双检锁** | 同一个 `bNodeTree` 只建一次图 |
+| **`isolate_task` 隔离** | 持锁期间不抢别的任务，避免「等自己」死锁 |
+
+### §7.1 关键前提：这段发生在 `WM_main(C)` **之前**
+
+```cpp
+// creator.cc
+615:  WM_init(C, argc, argv);                                    // 窗口系统装配完毕
+...
+634:  BLI_args_parse(ba, ARG_PASS_FINAL, main_args_handle_load_file, C);   // ★ 栈在这里
+...
+677:  WM_main(C);                                               // ← 主循环还没开始
+```
+
+**栈里 `main` 帧标注 L641，是调试信息的行号归属偏移**——实际调用点是 L634 的
+`BLI_args_parse(..., ARG_PASS_FINAL, main_args_handle_load_file, C)`。
+
+**含义**：你在命令行带了 `.blend` 文件（`blender scene.blend`），或者参数里触发了加载。
+`ARG_PASS_FINAL` 是第 5 趟参数解析（[08-02](../08-窗口系统与核心类型/02-main函数全文解析.md) 讲过），
+在这一趟里**真正把文件读进来**。
+
+### §7.2 主线程栈（自下而上）
+
+```dml-ignore
+main (creator.cc:641，实际 L634)
+  └─ BLI_args_parse (BLI_args.cc:361)                    参数解析主循环
+       └─ main_args_handle_load_file (creator_args.cc:3050)   ← 处理 "--file"/文件名
+            └─ handle_load_file (creator_args.cc:2970)
+                 └─ WM_file_read (wm_files.cc:1121)
+                      └─ wm_file_read_post (wm_files.cc:796)
+                           └─ wm_event_do_depsgraph (wm_event_system.cc:539)   ★ 读完后先求值一次
+                                └─ BKE_scene_graph_update_tagged (scene.cc:2879)
+                                     └─ scene_graph_update_tagged (scene.cc:2832)
+                                          └─ DEG_evaluate_on_refresh (depsgraph_eval.cc:76)
+                                               └─ deg_flush_updates_and_refresh (depsgraph_eval.cc:44)
+                                                    └─ deg_evaluate_on_refresh (deg_eval.cc:496)
+                                                         └─ evaluate_graph_threaded_stage (deg_eval.cc:361)  ★ 多线程阶段
+                                                              └─ BLI_task_pool_work_and_wait (task_pool.cc:457)
+                                                                   └─ TaskPool::work_and_wait (task_pool.cc:281)
+                                                                        └─ tbb_task_pool_work_and_wait (task_pool.cc:360)
+                                                                             └─ tbb_group->wait()  ★ 主线程在此等
+                                                                                  └─ deg_task_run_func (deg_eval.cc:118)  ★ 但顺手抢了个任务
+                                                                                       └─ evaluate_node (deg_eval.cc:101)
+                                                                                            └─ NTREE_GEOMETRY_PREPROCESS 节点
+                                                                                                 └─ preprocess_geometry_node_tree_for_evaluation (node_runtime.cc:32)
+                                                                                                      └─ ensure_geometry_nodes_lazy_function_graph (L4337)
+                                                                                                           └─ CacheMutex::ensure (BLI_cache_mutex.hh:91)
+                                                                                                                └─ CacheMutex::ensure_impl (cache_mutex.cc:28)
+                                                                                                                     └─ isolate_task (BLI_task.hh:228)  ★ 隔离执行
+                                                                                                                          └─ builder.build() (L2045)
+                                                                                                                               └─ build_zone_functions (L2079)
+                                                                                                                                    └─ build_repeat_zone_function (L2245)  ★★ 栈顶
+```
+
+**关键转折点在 `tbb_group->wait()`**：主线程本来要等所有任务完成，
+但 `wait()` 内部会**主动抢任务执行**（见 §5「最重要的一段注释：`wait()` 会干活」）。
+
+### §7.3 为什么读文件后立刻要求值
+
+```cpp
+// wm_files.cc · L790-797
+if (use_data) {
+  WM_operatortype_last_properties_clear_all();
+
+  /* After load post, so for example the driver namespace can be filled
+   * before evaluating the depsgraph. */
+  if (!G.background || (G.fileflags & G_BACKGROUND_NO_DEPSGRAPH) == 0) {
+    wm_event_do_depsgraph(C, true);       // ★ is_after_open_file = true
+  }
+  ...
+}
+```
+
+**注释说明了理由**：**要先跑完 load-post 回调（如填充 driver 命名空间），再求值。**
+
+**`is_after_open_file = true` 的后果**（wm_event_system.cc:535）：
+
+```cpp
+if (is_after_open_file) {
+  DEG_graph_tag_on_visible_update(depsgraph, true);   // 把可见对象全部标脏
+}
+```
+
+**刚打开的文件里，所有可见对象都还没求值过，必须全部标脏。**
+
+### §7.4 `NTREE_GEOMETRY_PREPROCESS` 节点从哪来
+
+**depsgraph 建图时，为每个几何节点树插入一个专用节点**：
+
+```cpp
+// deg_builder_nodes.cc · L2059-2069
+if (ntree->type == NTREE_GEOMETRY) {
+  ID *id_cow = get_cow_id(&ntree->id);
+  add_operation_node(&ntree->id,
+                     NodeType::NTREE_GEOMETRY_PREPROCESS,
+                     OperationCode::NTREE_GEOMETRY_PREPROCESS,
+                     [id_cow](blender::Depsgraph * /*depsgraph*/) {
+                       bNodeTree *ntree_cow = reinterpret_cast<bNodeTree *>(id_cow);
+                       bke::node_tree_runtime::preprocess_geometry_node_tree_for_evaluation(
+                           *ntree_cow);
+                     });
+}
+```
+
+**这个节点的 `evaluate` 就是「重建 lazy function 图」**：
+
+```cpp
+// node_runtime.cc · L27
+void preprocess_geometry_node_tree_for_evaluation(bNodeTree &tree_cow)
+{
+  BLI_assert(tree_cow.type == NTREE_GEOMETRY);
+  /* Rebuild geometry nodes lazy function graph. */
+  tree_cow.runtime->geometry_nodes_lazy_function_graph_info_mutex.tag_dirty();
+  nodes::ensure_geometry_nodes_lazy_function_graph(tree_cow);   // ← 建图入口
+}
+```
+
+**设计意图**：把「建图」这个**重操作**包装成一个 depsgraph 节点，
+这样它能**和其他节点一起被多线程调度**，而不是单独阻塞。
+
+### §7.5 建图的三层缓存保护
+
+```cpp
+// geometry_nodes_lazy_function.cc · L4337
+btree.runtime->geometry_nodes_lazy_function_graph_info_mutex.ensure([&]() {
+  btree.runtime->geometry_nodes_lazy_function_graph_info =
+      ensure_geometry_nodes_lazy_function_graph_impl(btree);
+});
+```
+
+```cpp
+// cache_mutex.cc · L14
+void CacheMutex::ensure_impl(const FunctionRef<void()> compute_cache)
+{
+  if (cache_valid_.load(std::memory_order_acquire)) {
+    return;                                    // ① 无锁快速路径（大多数情况走这里）
+  }
+  std::scoped_lock lock{mutex_};               // ② 加锁
+  if (cache_valid_.load(std::memory_order_relaxed)) {
+    return;                                    // ③ 双重检查（防两个线程都进来）
+  }
+  /* Use task isolation because a mutex is locked and the cache computation might use
+   * multi-threading. */
+  threading::isolate_task(compute_cache);      // ★ ④ 隔离执行
+  cache_valid_.store(true, std::memory_order_release);
+}
+```
+
+**这是标准的「双重检查锁定」（DCLP）**：
+
+```dml-ignore
+第一次检查（无锁）→ 99% 的情况直接返回，零开销
+  ↓ 缓存无效
+加锁
+  ↓
+第二次检查（持锁）→ 防止两个线程同时冲进来都去建图
+  ↓
+isolate_task(建图)
+  ↓
+标记有效
+```
+
+**每棵 `bNodeTree` 有自己的一把锁**（存在 `btree.runtime->geometry_nodes_lazy_function_graph_info_mutex`），
+所以**不同的树可以并行建图**。
+
+### §7.6 `isolate_task`：为什么要隔离
+
+```cpp
+// BLI_task.hh · L224
+template<typename Function> inline auto isolate_task(const Function &function)
+{
+#ifdef WITH_TBB
+  lazy_threading::ReceiverIsolation isolation;
+  return tbb::this_task_arena::isolate(function);   // ★
+#else
+  return function();
+#endif
+}
+```
+
+**`tbb::this_task_arena::isolate` 的效果**：
+
+```dml-ignore
+隔离期间，TBB 调度器不会：
+  · 把别的任务塞给当前线程
+  · 让当前线程去抢别的任务
+= 当前线程专心把这件事做完
+```
+
+**为什么必须隔离，注释说得很清楚**：
+
+> *"Use task isolation because a mutex is locked and the cache computation might use multi-threading."*
+
+**翻译：因为持着锁，而建图过程本身又可能用多线程。**
+
+**不隔离会死锁**：
+
+```dml-ignore
+线程 A：持有树 X 的锁，开始建图（建图内部可能 parallel_invoke）
+  ↓
+建图需要更多线程 → TBB 说"线程不够，A 你自己去抢别的任务"
+  ↓
+A 抢到「树 Y 的预处理任务」→ 但树 Y 的锁被线程 B 持有
+  ↓
+A 等 B，而 B 可能又在等 A 持有的某个东西
+  ↓
+循环等待 → 死锁 💀
+```
+
+**这和 [07-02 §「持锁线程被调度去执行别处的任务」](02-Task与任务隔离.md) 是同一个死锁模型。**
+
+### §7.7 worker 线程栈：同一个建图流程
+
+**另一线程的栈和主线程的「下半段」几乎一模一样**：
+
+```dml-ignore
+tbb worker → function_task<Task>::execute → Task::operator() (task_pool.cc:120)
+  └─ deg_task_run_func (deg_eval.cc:118)
+       └─ evaluate_node (deg_eval.cc:101)
+            └─ NTREE_GEOMETRY_PREPROCESS 节点
+                 └─ preprocess_geometry_node_tree_for_evaluation (node_runtime.cc:32)
+                      └─ ensure_geometry_nodes_lazy_function_graph (L4337)
+                           └─ CacheMutex::ensure_impl (cache_mutex.cc:28)
+                                └─ isolate_task (BLI_task.hh:228)
+                                     └─ build() → build_zone_functions → build_repeat_zone_function (L2245)
+```
+
+**区别只在于「入口」**：
+
+| | 主线程 | worker 线程 |
+| --- | --- | --- |
+| 怎么进来的 | `tbb_group->wait()` 里**抢到**任务 | TBB **调度**给它任务 |
+| 之后的路径 | 完全相同（都是处理某个 `NTREE_GEOMETRY_PREPROCESS` 节点） | 同左 |
+
+**两个线程都在 `build_repeat_zone_function`，处理的是**不同的 `bNodeTree`**。**
+因为 `CacheMutex` 是按树独立的，所以并行建不同的树完全合法。
+
+### §7.8 一张表串起整条链
+
+| 栈帧 | 层 | 意义 |
+| --- | --- | --- |
+| `main` → `BLI_args_parse` | 入口 | `ARG_PASS_FINAL` 处理文件名参数 |
+| `main_args_handle_load_file` → `handle_load_file` | 参数回调 | 拿到 `.blend` 路径 |
+| `WM_file_read` → `wm_file_read_post` | 文件层 | 读盘 + 后置处理 |
+| **`wm_event_do_depsgraph(C, true)`** | **WM→depsgraph** | 读完后立刻求值一次（`is_after_open_file=true`） |
+| `BKE_scene_graph_update_tagged` → `scene_graph_update_tagged` | 场景层 | 处理依赖 + 调度 |
+| `DEG_evaluate_on_refresh` → `deg_flush_updates_and_refresh` | depsgraph API | flush tag |
+| `deg_evaluate_on_refresh` → `evaluate_graph_threaded_stage` | 求值调度 | 把节点切成任务 |
+| `BLI_task_pool_work_and_wait` → `tbb_group->wait()` | 任务池 | **等待，但顺手抢任务** |
+| `deg_task_run_func` → `evaluate_node` | 任务执行 | 求值一个操作节点 |
+| **`NTREE_GEOMETRY_PREPROCESS`** | 节点类型 | 几何节点树的「预处理」节点 |
+| `preprocess_geometry_node_tree_for_evaluation` | BKE | 标脏 + 确保建图 |
+| `CacheMutex::ensure_impl` | blenlib | **双检锁**，同一树只建一次 |
+| `isolate_task` → `tbb::isolate` | blenlib | **隔离**，防死锁 |
+| `builder.build()` → `build_zone_functions` | nodes | 遍历所有区域 |
+| **`build_repeat_zone_function`** | nodes | **栈顶：建 Repeat Zone 的 lazy function 图** |
+
+### §7.9 这个实例回答了什么
+
+| 疑问 | 答案 |
+| --- | --- |
+| 为什么 `WM_main` 之前会跑求值？ | 启动加载 `.blend` 后，`wm_file_read_post` 主动调 `wm_event_do_depsgraph` |
+| 为什么读文件后要求和值？ | 文件里全是未求值数据，要先「评估」成可渲染状态 |
+| 为什么建图会出现在主线程栈上？ | `tbb_group->wait()` 不是纯阻塞，会抢任务做 |
+| 为什么主线程和 worker 都在建图？ | 它们是**不同的树**，`CacheMutex` 按树独立 |
+| `isolate_task` 到底防什么？ | 防「持锁线程去抢任务→抢到等同一把锁的任务→等自己」 |
+| 为什么建图要包成 depsgraph 节点？ | 让它能和其它节点一起被多线程调度，而非单独阻塞 |
+
+### §7.10 同一件事的另一条入口：`startup.blend` 的加载
+
+同样「在 `WM_main` 之前、读文件后立刻求值」，还有**另一条完全不同的调用链**——
+加载**启动文件**（`startup.blend`，也叫 homefile）：
+
+```dml-ignore
+main (creator.cc:634，本机工作树为 615)
+  └─ WM_init (wm_init_exit.cc:415)
+       └─ wm_homefile_read_post (wm_files.cc:1606)   ← 启动文件读取的收尾
+            └─ wm_file_read_post(C, "", params)      ← ★ filepath 是空串
+                 └─ wm_event_do_depsgraph(C, true)   ← 与 §7.2 汇合
+                      └─ …（以下与 §7.2 完全相同）
+```
+
+**注意 `wm_homefile_read_post` 里传的 `filepath` 是空字符串**：
+
+```cpp
+// wm_files.cc · L1603
+void wm_homefile_read_post(bContext *C, const wmFileReadPost_Params *params_file_read_post)
+{
+  const char *filepath = "";                        // ← 空串
+  wm_file_read_post(C, filepath, params_file_read_post);
+  ...
+}
+```
+
+**这呼应了 `WM_init` 里那句注释**：
+
+> *"leave `G_MAIN->filepath` set to an empty string since this matches behavior after loading a new file."*
+
+### 三条「读文件 → 求值」的入口，都汇合到 `wm_file_read_post`
+
+| 入口 | 调用者 | 场景 | 何时 |
+| --- | --- | --- | --- |
+| **启动文件** | `wm_homefile_read_post`（wm_files.cc:1606） | 加载 `startup.blend` | `WM_init` 内（§7.10） |
+| **命令行文件** | `WM_file_read`（wm_files.cc:1119） | `blender foo.blend` | `BLI_args_parse(ARG_PASS_FINAL)`（§7.2） |
+| **GUI 打开** | `WM_file_read`（同上） | 菜单 File > Open | `WM_main` 主循环内 |
+
+**三者最终都走同一段**：
+
+```cpp
+// wm_files.cc · L790
+if (use_data) {
+  WM_operatortype_last_properties_clear_all();
+  if (!G.background || (G.fileflags & G_BACKGROUND_NO_DEPSGRAPH) == 0) {
+    wm_event_do_depsgraph(C, true);      // ← 三条路都到这里
+  }
+  ED_editors_init(C);
+  ...
+}
+```
+
+**所以 §7.2 里那整条「`tbb_group->wait()` → `NTREE_GEOMETRY_PREPROCESS` → `build_repeat_zone_function`」的机制，
+对这三条入口完全通用。** 区别只在「谁触发读文件」。
+
+### 怎么从栈上区分是哪一条
+
+**看 `wm_file_read_post` 的下一帧（更靠下、更外层）**：
+
+```dml-ignore
+wm_homefile_read_post  →  wm_file_read_post     ⇒ 启动文件（在 WM_init 里）
+WM_file_read           →  wm_file_read_post     ⇒ 用户文件
+  ├─ 再往上是 BLI_args_parse(ARG_PASS_FINAL)    ⇒ 命令行
+  └─ 再往上是 wm_handlers_do / 操作符           ⇒ GUI 菜单打开
+```
+
+**一句话**：栈的形状几乎一样，**唯一的分叉点就是 `wm_file_read_post` 的直接调用者**。
+
+### §7.11 为什么同一个断点会命中好几次、且主线程栈完全不同
+
+**现象**：调试建图时，断点反复命中，每次「主线程」的栈长得完全不一样。
+一次是 `WM_init → wm_homefile_read_post`，另一次是 `BLI_args_parse → WM_file_read`。
+
+**结论：这不是 bug，是启动时**发生了两次**文件加载，每次都会完整跑一遍 depsgraph 求值 + 建图。**
+
+```dml-ignore
+时间线（都在 WM_main 之前）：
+①  main → WM_init (wm_init_exit.cc:415)
+         └─ wm_homefile_read_ex + wm_homefile_read_post
+              └─ 加载 startup.blend（用户的启动文件）
+                   └─ wm_event_do_depsgraph → 求值 → 建图 ★命中
+
+②  main → BLI_args_parse(ARG_PASS_FINAL) (creator.cc:634 本机 / 641 你的 build)
+         └─ main_args_handle_load_file → handle_load_file → WM_file_read
+              └─ 加载命令行给的 .blend
+                   └─ wm_event_do_depsgraph → 求值 → 建图 ★再次命中
+```
+
+**两次加载是**顺序**发生的：先 `WM_init`（启动文件），后 `BLI_args_parse`（命令行文件）。**
+
+| 命中 | 主线程栈的「入口段」 | 加载的是 |
+| --- | --- | --- |
+| 第一次 | `WM_init → wm_homefile_read_post` | `startup.blend` |
+| 第二次 | `BLI_args_parse(ARG_PASS_FINAL) → WM_file_read` | 命令行 `.blend` |
+
+> 注：若 `startup.blend` 里没有几何节点，第一次不会命中建图断点（但 depsgraph 求值仍会发生）。
+> 想只保留一次，可用 `blender --factory-startup yourfile.blend`，或直接 `-b` 后台跑。
+
+### §7.12 同一棵树的建图内部，也有两个「先后」断点
+
+**同一个 `GeometryNodesLazyFunctionBuilder` 的一生是这样的**：
+
+```cpp
+// geometry_nodes_lazy_function.cc
+2023  GeometryNodesLazyFunctionBuilder(...)      // ← 构造：只初始化成员
+2031  {                                          //    断点落这里 = 还没开始 build
+2032  }
+2034  void build()
+2036    btree_.ensure_topology_cache();
+2037    btree_.ensure_interface_cache();
+2043    this->initialize_mapping_arrays();
+2044    this->build_zone_functions();              // ← 再往里
+2045    ...
+2065  void build_zone_functions()
+2079      this->build_repeat_zone_function(zone);  // ← 断点落这里 = build 中途
+```
+
+**调用顺序**：
+
+```dml-ignore
+ensure_..._impl
+  ├─ builder{...}         ← 构造（L2031 断点在这，先命中）
+  └─ builder.build()      ← L2044 → build_zone_functions → build_repeat_zone_function（L2245，后命中）
+```
+
+**所以你看到「一次停在构造函数 L2031、一次停在 `build_repeat_zone_function` L2245」，
+只是命中了**两个不同位置的断点**，或采样到了 build 的不同阶段——它们在同一条路径上，先后关系是固定的。**
+
+### §7.13 谁（主线程 or worker）真正在建图？——调度随机
+
+**建图的活儿被包成 `NTREE_GEOMETRY_PREPROCESS` 任务丢进池，
+至于谁执行它，是 TBB 调度的结果，**不确定**：**
+
+| 可能 | 主线程栈的样子 | worker 栈的样子 |
+| --- | --- | --- |
+| **worker 抢到** | 停在 `tbb_group->wait()`（纯等） | 栈顶是 `build_*`（真在建图） |
+| **主线程自己抢到** | 停 `tbb_group->wait()` 之后还叠着 `deg_task_run_func → build_*` | 可能在跑别的任务 |
+
+**两种都正常。** 断点落在 `build_*` 上时，**要看是哪个线程停下来**——
+如果停的是主线程，那说明它在 `wait()` 里顺手接了这个活。
+
+## §8 症状与成因速查
 
 | 现象 | 成因 | 位置 |
 | --- | --- | --- |
@@ -743,11 +1254,11 @@ sequenceDiagram
 | 某窗口 UV 消失 | datamask 被覆盖而非合并 | wm_event_system.cc · L498 |
 | 求值跑两遍 | 回调里又改了数据 | scene.cc · L2821 |
 | 改一个参数就整树重建 | 关系变化判定命中 `DEG_graph_relations_update` | scene.cc · L2823 |
-| 多线程下随机崩溃 | 数据竞争，先用 `-t 1` 复测 | task_pool.cc · L183 |
+| 多线程下随机崩溃 | 数据竞争，先用 `-b 1` 复测 | task_pool.cc · L183 |
 | 主线程栈看起来"没在干活" | 它正在 `wait()` 里帮忙推进任务 | task_pool.cc · L357 |
 | 撤销后必须重算却判为空闲 | `ID_RECALC_FRAME_CHANGE` 兜底 | depsgraph_eval.cc · L67 |
 
-## §8 调试建议（针对几何节点 / 重复区域）
+## §9 调试建议（针对几何节点 / 重复区域）
 
 | 目标 | 做法 | 原因 |
 | --- | --- | --- |
@@ -755,7 +1266,7 @@ sequenceDiagram
 | 不想每次命中 | 命中一次后禁用断点，或设"命中次数 = 1" | 图只在首次求值构建，之后复用 |
 | 不想停主线程 | 调试器里只对 worker 线程下断点 | 主线程永远在 `wait()`，停它无意义 |
 | 确认是否走了某条分支 | 在目标函数的 `return` / `break` 上设断点看返回值 | 比加 printf 干净 |
-| 怀疑线程问题 | `blender.exe -t 1` 复测 | 单线程下复现即排除竞争 |
+| 怀疑线程问题 | `blender.exe -b 1` 复测 | 单线程下复现即排除竞争 |
 
 ## 附录：本篇符号与源码对照
 
@@ -785,6 +1296,22 @@ sequenceDiagram
 | `tbb_task_pool_work_and_wait` | task_pool.cc | 341 |
 | "wait 也会干活" 注释 | task_pool.cc | 357-359 |
 | `CacheMutex::ensure` | BLI_cache_mutex.hh | 91 |
+| —— 以下为 §7 启动加载实例 —— | | |
+| `BLI_args_parse(ARG_PASS_FINAL)` | creator.cc | 634 |
+| `main_args_handle_load_file` | creator_args.cc | 3050 |
+| `handle_load_file` | creator_args.cc | 2962-2972 |
+| `WM_file_read` | wm_files.cc | 1121 |
+| `wm_file_read_post` | wm_files.cc | 796 |
+| `DEG_graph_tag_on_visible_update` 分支 | wm_event_system.cc | 535 |
+| `NTREE_GEOMETRY_PREPROCESS` 节点 | deg_builder_nodes.cc | 2059-2069 |
+| `preprocess_geometry_node_tree_for_evaluation` | node_runtime.cc | 27 |
+| `ensure_geometry_nodes_lazy_function_graph` | geometry_nodes_lazy_function.cc | 4335 |
+| `CacheMutex::ensure_impl`（双检锁） | cache_mutex.cc | 14 |
+| `isolate_task` | BLI_task.hh | 224 |
+| `build` / `build_zone_functions` | geometry_nodes_lazy_function.cc | 2045 / 2079 |
+| `build_repeat_zone_function` | geometry_nodes_lazy_function.cc | 2245 |
+| `deg_task_run_func` | deg_eval.cc | 111 |
+| `evaluate_node` | deg_eval.cc | 89 |
 
 ## 附录二：术语表
 
@@ -812,12 +1339,22 @@ sequenceDiagram
    （答：backup，备份后清空；第二遍求值结束再 `restore`，让编辑器拿到累积变更。）
 4. 主线程停在 `tbb_group->wait()` 时，几何节点求值在哪个线程上跑？
    （答：worker 线程，通过 `deg_task_run_func`。）
-5. `-t 1` 有什么用？
+5. `-b 1` 有什么用？
    （答：让 `num_threads() == 1`，`use_threads` 为 false，全局退化单线程，用于排除数据竞争。）
 6. 为什么 datamask 必须先合并再写入 `scene->customdata_mask`？
    （答：多窗口各自写入会互相覆盖，导致某窗口需要的 UV/顶点色层被禁用。）
 7. 求值阶段的"分阶段"是怎么实现的——分开建图还是共享图？
    （答：共享一张图，用 `state->stage` 在任务执行时过滤。）
+8. 启动时 `blender scene.blend` 触发的求值发生在 `WM_main` 之前还是之后？走哪条调用链？
+   （答：之前。`main` → `BLI_args_parse(ARG_PASS_FINAL)` → `handle_load_file` → `WM_file_read` → `wm_file_read_post` → `wm_event_do_depsgraph`。）
+9. 为什么主线程栈上会直接出现 `build_repeat_zone_function`？
+   （答：它停在 `tbb_group->wait()`，而 `wait()` 会顺手抢任务执行，抢到了某个 `NTREE_GEOMETRY_PREPROCESS` 节点。）
+10. 主线程和 worker 都在 `build_repeat_zone_function`，这不会冲突吗？
+    （答：不会。它们是不同的 `bNodeTree`，`CacheMutex` 按树各有一把锁，可以并行建不同的图。）
+11. `isolate_task` 在这个场景里防的是什么死锁？
+    （答：持锁线程去抢任务，抢到「等同一把／别的树锁」的任务，形成循环等待。）
+12. `NTREE_GEOMETRY_PREPROCESS` 这个 depsgraph 节点存在的意义是什么？
+    （答：把「重建 lazy function 图」这个重操作包装成节点，能和其他节点一起被多线程调度，而不是单独阻塞。）
 
 <div style="font-family:'Segoe UI','Microsoft YaHei',system-ui,-apple-system,sans-serif;margin:38px 0 4px;padding:13px 16px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;display:flex;flex-wrap:wrap;align-items:center;gap:8px">
 <span style="font-size:11px;font-weight:700;letter-spacing:.1em;color:#64748B;margin-right:2px">继续阅读</span>

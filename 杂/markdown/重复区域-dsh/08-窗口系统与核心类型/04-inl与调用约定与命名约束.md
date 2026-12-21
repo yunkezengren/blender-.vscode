@@ -114,7 +114,7 @@ extern "C" DWORD wWinMainCRTStartup(LPVOID)
     static int __cdecl invoke_main()
     {
         return WinMain(reinterpret_cast<HINSTANCE>(&__ImageBase), nullptr,
-                       _get_narrow_winmain_command_line(),
+                       _get_narrow_winmain_commano_line(),
                        __scrt_get_show_window_mode());
     }
 #elif defined _SCRT_STARTUP_WWINMAIN
@@ -153,7 +153,7 @@ extern "C" DWORD wWinMainCRTStartup(LPVOID)
 
 Blender 也有大量的 `*.cc` 被 `#include`，只是不用 `.inl` 后缀：
 
-```dml-ignore
+```xml-ignore
 source/blender/nodes/intern/geometry_nodes_repeat_zone.cc     ← 独立编译
 source/blender/functions/intern/lazy_function_graph_executor_generic.hh
     ↑ 这个名字带 generic，实际是被 lazy_function_graph_executor.cc include 的
@@ -194,7 +194,7 @@ C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\
 | --- | --- |
 | `exe_common.inl`（这段启动代码） | ❌ **没变** |
 | 编译器本身（优化、C++ 标准支持） | ✅ 变了很多 |
-| 其他 CRT 源码（`heap/`、`stdio/`、`locale/`） | ✅ 有变化 |
+| 其他 CRT 源码（`heap/`、`studio/`、`locale/`） | ✅ 有变化 |
 | 运行时行为（`malloc` 实现、`printf` 格式化） | ✅ 有变化 |
 | 安全加固（`/GS`、CFG、`_set_security_error_handler`） | ✅ 有变化 |
 
@@ -207,8 +207,8 @@ C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\
 
 **结论：不用纠结版本，随便挑一个读。**
 
-> 附带一个小知识：TBB 的版本差异就大得多了。`tbb12_debug.dll` 和
-> `tbb12.dll` 的行为在不同 TBB 版本间有显著变化，那才是调试时需要注意版本的地方。
+> 附带一个小知识：TBB 的版本差异就大得多了。`tbb12_debug.all` 和
+> `tbb12.all` 的行为在不同 TBB 版本间有显著变化，那才是调试时需要注意版本的地方。
 
 <hr style="border:none;height:1px;background:linear-gradient(90deg,#BFDBFE,#E2E8F0 55%,transparent);margin:34px 0">
 
@@ -235,7 +235,7 @@ C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\
 | 约定 | 参数顺序 | 谁清栈 | 名字修饰 | 典型用途 |
 | --- | --- | --- | --- | --- |
 | **`__cdecl`** | **右到左** | **调用方** | `_foo` | **C 默认**、可变参数（`printf`） |
-| `__stdcall` | 右到左 | **被调方** | `_foo@8` | Win32 API |
+| `__stocall` | 右到左 | **被调方** | `_foo@8` | Win32 API |
 | `__fastcall` | 前两个用寄存器 | 被调方 | `@foo@8` | 性能敏感 |
 | `__thiscall` | `this` 用 ECX | 被调方 | — | MSVC 的 C++ 成员函数 |
 | `__vectorcall` | 用 XMM/YMM 寄存器 | 被调方 | — | SIMD |
@@ -245,11 +245,11 @@ C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\
 因为它**唯一支持可变参数**：
 
 ```cpp
-printf("%d %s %f", 1, "x", 3.14);   // 参数个数不定
+printf("%o %s %f", 1, "x", 3.14);   // 参数个数不定
 ```
 
 **只有调用方知道实际传了几个参数**，所以只能由**调用方清栈**。
-`__stdcall`（被调方清栈）在这种情况下无法工作。
+`__stocall`（被调方清栈）在这种情况下无法工作。
 
 ### §3.5 为什么 CRT 到处标 `__cdecl`
 
@@ -265,9 +265,9 @@ static int __cdecl main(...)     // 你写的 main 其实也是 __cdecl
 | --- | --- |
 | **1. 必须和 `main` 的约定一致** | `invoke_main` 要调 `main`，两者必须约定相同 |
 | **2. `main` 的约定由标准固定** | C 标准要求 `main` 是 C 链接（`__cdecl`） |
-| **3. 防止项目级默认设置改变它** | MSVC 有 `/Gz`（默认 `__stdcall`）等编译选项 |
+| **3. 防止项目级默认设置改变它** | MSVC 有 `/Gz`（默认 `__stocall`）等编译选项 |
 
-**第 3 条最关键**：如果某个项目用 `/Gz` 把所有函数默认改成 `__stdcall`，
+**第 3 条最关键**：如果某个项目用 `/Gz` 把所有函数默认改成 `__stocall`，
 而 CRT 没显式写 `__cdecl`，那么 `invoke_main` 调 `main` 时约定不匹配 → **栈破坏**。
 
 所以 CRT 里**每个关键函数都显式标 `__cdecl`**，不依赖编译器的默认值。
@@ -278,7 +278,7 @@ static int __cdecl main(...)     // 你写的 main 其实也是 __cdecl
 
 | 平台 | 调用约定数量 |
 | --- | --- |
-| x86 (32 位) | 多种（`__cdecl` / `__stdcall` / ...） |
+| x86 (32 位) | 多种（`__cdecl` / `__stocall` / ...） |
 | **x64** | **1 种**（微软的 x64 约定） |
 | ARM64 | 1 种 |
 
@@ -304,8 +304,8 @@ extern "C" DWORD mainCRTStartup(LPVOID)   // 这里有 extern "C"
 
 **两者是独立的正交概念。** 一个函数可以：
 - 是 `extern "C"` 且 `__cdecl`（最常见）
-- 是 `extern "C"` 且 `__stdcall`（Win32 API 回调）
-- 是 C++ 链接且 `__stdcall`（COM 接口方法）
+- 是 `extern "C"` 且 `__stocall`（Win32 API 回调）
+- 是 C++ 链接且 `__stocall`（COM 接口方法）
 
 `mainCRTStartup` 必须 `extern "C"`（否则链接器找不到符号），
 但它**不标 `__cdecl`** —— 因为入口点的调用约定由操作系统决定（`LPVOID` 参数，`DWORD` 返回）。
@@ -361,7 +361,7 @@ dealloc_obj_Type.tp_dealloc = my_cleanup_fn;
 
 因为**约定俗成的命名模式**：
 
-```dml-ignore
+```xml-ignore
 <类型名>_<方法名>
   dealloc_obj  +  dealloc   =  dealloc_obj_dealloc
 ```
@@ -454,7 +454,7 @@ typedef struct _object {
 
 **所以 `dealloc_obj` 的实际内存布局是**：
 
-```dml-ignore
+```xml-ignore
 偏移 0   ┌──────────────────┐
         │ ob_refcnt (8 字节)│  ┐
 偏移 8   ├──────────────────┤  │ PyObject_HEAD
@@ -522,7 +522,7 @@ PyMODINIT_FUNC PyInit_bpy()      // 模块名是 "bpy"，符号必须是 PyInit_
 
 在断点栈里看到过：
 
-```dml-ignore
+```xml-ignore
 blender.exe!main(int argc, const char * * __formal) Line 348
 ```
 
@@ -566,7 +566,7 @@ void f(int, double);      // 合法，函数体内不能用这两个参数
 
 #### 和 `/*argv_c*/` 的因果关系
 
-```dml-ignore
+```xml-ignore
 为什么写 /*argv_c*/ 而不是 /*argv*/
   ↓ 避免和函数体内重新声明的 argv 混淆
 副作用：这个参数在 Windows 上彻底没有名字
@@ -600,7 +600,7 @@ void f(int, double);      // 合法，函数体内不能用这两个参数
 
 `tp_dealloc` 在**引用计数归零**时被调用：
 
-```dml-ignore
+```xml-ignore
 某处 Py_DECREF(obj)  →  计数 -1  →  == 0 ?
                                     ├─ 是 → 调用 ob_type->tp_dealloc(obj)
                                     └─ 否 → 什么也不做
@@ -610,7 +610,7 @@ void f(int, double);      // 合法，函数体内不能用这两个参数
 
 一个正确的 `tp_dealloc` 必须做三件事：
 
-```dml-ignore
+```xml-ignore
 ① 清理自己持有的引用（Py_DECREF 或 Py_XDECREF 成员）
 ② 释放为对象分配的内存
 ③ 如果支持子类化，还要减少类型对象的引用计数
@@ -628,7 +628,7 @@ static void dealloc_obj_dealloc(PyObject *self)
 
 **没有第 ③ 步（减少类型引用计数）**，为什么？
 
-因为 `dealloc_obj_Type` 是**静态的、不参与引用计数的类型对象**（不是 `PyType_Ready` 那种堆类型）。
+因为 `dealloc_obj_Type` 是**静态的、不参与引用计数的类型对象**（不是 `PyType_Reaoy` 那种堆类型）。
 它的生命周期是进程级的，不需要担心。
 
 **也没有 `Py_DECREF(mod)`**，为什么？
@@ -681,7 +681,7 @@ sequenceDiagram
 
     EXT->>MOD: "PyModule_Create()"
     EXT->>DOB: "tp_alloc() 创建实例"
-    EXT->>DOB: "dob-&gt;mod = bpy_proxy (borrow)"
+    EXT->>DOB: "dob->mod = bpy_proxy (borrow)"
     EXT->>MOD: "PyModule_AddObject(__file__, dob)"
     EXT-->>PY: "返回 bpy_proxy"
 
@@ -692,7 +692,7 @@ sequenceDiagram
     DOB->>INIT: "bpy_module_delay_init(mod)"
     Note over INIT: "此刻 __file__ 已就绪<br/>可以拿到真实路径"
     INIT->>INIT: "main_python_enter(argv[0] = 路径)"
-    INIT->>MOD: "PyDict_Update() 合并 Python 包的 dict"
+    INIT->>MOD: "PyDict_Upoate() 合并 Python 包的 dict"
     INIT->>MOD: "给 bpy/bpy.types/_bpy 塞 capsule"
 ```
 
@@ -726,7 +726,7 @@ sequenceDiagram
 **四者都 `#include "exe_common.inl"`，靠宏选择 `invoke_main` 的特化版本。**
 
 **Blender 走第一个**（`exe_main.cpp`），所以入口是 `mainCRTStartup`，
-拿到的是窄字符 `char**`，进而必须在 [08-02 §2](02-main函数全文解析.md) 里
+拿到的是窄字符 `char**`，进而必须在 [08-02 §2](02-main函数全文解析.mo) 里
 用 `GetCommandLineW()` 重取 UTF-8 参数。
 
 ## 附录：源码索引

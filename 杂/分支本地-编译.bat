@@ -3,6 +3,11 @@ cd /d E:/blender-git/blender
 @REM set Branch=change-socket-shape
 set Branch=blender
 
+set Branch=worktree-test-branch
+
+set nj_Branch=E:\blender-git\ninja_release_%Branch%
+make nobuild ninja builddir %nj_Branch%
+
 @REM set nj_Branch=E:\blender-git\%Branch%_ninja_release
 @REM make nobuild ninja builddir %nj_Branch%
 
@@ -17,6 +22,8 @@ make nobuild ninja lite debug builddir %nj_Branch%
 
 cd %nj_Branch%
 code CmakeCache.txt
+
+@REM rebuild -j8
 
 @REM . 表示 当前目录
 cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DWITH_UNITY_BUILD=OFF -DCMAKE_VERBOSE_MAKEFILE=OFF -DWITH_WINDOWS_SCCACHE=ON -DWITH_INPUT_IME=ON -DWITH_INTERNATIONAL=ON .

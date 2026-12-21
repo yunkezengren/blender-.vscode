@@ -384,7 +384,7 @@ struct RepeatEvalStorage {
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"\"Segoe UI\",\"Microsoft YaHei\",sans-serif","fontSize":"15px","lineColor":"#94A3B8","edgeLabelBackground":"#FFFFFF","clusterBkg":"#F8FAFC","clusterBorder":"#CBD5E1"},"flowchart":{"htmlLabels":false,"curve":"basis","nodeSpacing":52,"rankSpacing":64,"padding":14,"diagramPadding":16,"useMaxWidth":true},"sequence":{"useMaxWidth":true,"wrap":true,"mirrorActors":false,"messageMargin":36}}}%%
 flowchart TB
-    A["init_storage(allocator) construct&lt;RepeatEvalStorage&gt;"]:::input
+    A["init_storage(allocator) construct⟨RepeatEvalStorage⟩"]:::input
     B["execute_impl 首次调用 initialize_execution_graph"]:::compute
     C["emplace or_function emplace provider / wrapper"]:::data
     D["graph_executor.emplace(lf_graph, ...)"]:::data

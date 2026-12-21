@@ -19,6 +19,7 @@
 - [08-03 启动术语与构建形态详解](03-启动术语与构建形态详解.md)
 - [08-04 .inl、调用约定与命名约束](04-inl与调用约定与命名约束.md)
 - [08-05 内存模型、Global 与类型注册](05-内存模型与Global与类型注册.md)
+- [08-06 GPU后端与线程上下文](06-GPU后端与线程上下文.md)
 
 ## 本章问题
 
@@ -36,6 +37,9 @@
 - 为什么有两个 `ClosurePtr`、三个 `register_cpp_types`？这是重复吗？
 - `main_python_enter` 什么时候被调用？`WITH_HEADLESS` 和 `-b` 有什么本质区别？
 - GHOST 全称是什么？为什么 Blender 要自己写它？
+- `thread_local` 和 `static` 各管什么？`active_ctx` 为什么必须线程私有？
+- `GPUBackend` 有哪几个子类？抽象类为什么能用指针？
+- "GPU Begin/end work blocks" 在 Metal 上的 autoreleasepool 指什么？
 
 ## 本章要建立的三个心智模型
 

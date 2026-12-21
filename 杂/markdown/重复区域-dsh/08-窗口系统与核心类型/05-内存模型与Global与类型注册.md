@@ -27,7 +27,7 @@
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"\"Segoe UI\",\"Microsoft YaHei\",sans-serif","fontSize":"15px","lineColor":"#94A3B8","edgeLabelBackground":"#FFFFFF","clusterBkg":"#F8FAFC","clusterBorder":"#CBD5E1"},"flowchart":{"htmlLabels":false,"curve":"basis","nodeSpacing":52,"rankSpacing":64,"padding":14,"diagramPadding":16,"useMaxWidth":true},"sequence":{"useMaxWidth":true,"wrap":true,"mirrorActors":false,"messageMargin":36}}}%%
 flowchart TB
   subgraph L3["第 3 层：Blender 应用层"]
-    A["MEM_new&lt;T&gt; / MEM_delete"]
+    A["MEM_new⟨T⟩ / MEM_delete"]
     B["MEM_mallocN / MEM_freeN"]
     C["Vector / Array / Map（RAII 容器）"]
   end

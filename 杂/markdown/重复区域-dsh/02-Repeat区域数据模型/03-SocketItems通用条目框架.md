@@ -72,7 +72,7 @@
 flowchart TB
   subgraph OPS["UI / 操作符层"]
     BTN["+ 按钮 / uiList / 快捷键"]
-    OP["socket_items::ops::add_item&lt;Accessor&gt;"]
+    OP["socket_items::ops::add_item⟨Accessor⟩"]
     OPRM["ops::remove_active_item / move_active_item"]
   end
 
@@ -240,7 +240,7 @@ struct SocketItemsAccessorDefaults {
 
 > [!TIP] > 读任何一个新节点的 Accessor，先扫这六个开关 + `has_type`/`has_name`，节点的"性格"就掌握了七成。剩下的都是存储布局细节。
 
-## 3. SocketItemsRef&lt;T&gt;：能 resize 的"数组引用"
+## 3. SocketItemsRef<T>：能 resize 的"数组引用"
 
 原始定义（L48-L56，含注释）：
 
@@ -1356,7 +1356,7 @@ flowchart TB
   DROP["用户把链接拖到 extend socket 上松手"]:::input
   CHK{"link 连着 extend_socket？"}:::compute
   CUT["返回 false 调用方删除该链接"]:::error
-  BR{"has_type &amp;&amp; has_name？"}:::compute
+  BR{"has_type 且 has_name？"}:::compute
   TYPED["get_socket_item_type_to_add （RGBA→Vector 回退） capture socket label 作名字"]:::compute
   UNSUP["类型不支持 返回 false → 删链"]:::error
   NAMEONLY["add_item_with_name （抄对面 socket 名字）"]:::data
